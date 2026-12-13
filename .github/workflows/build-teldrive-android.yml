@@ -33,6 +33,14 @@ jobs:
           ls
           echo "NDK=$ANDROID_NDK_LATEST_HOME"
 
+      - name: Cari paket main
+        working-directory: teldrive
+        run: |
+          echo "Paket main yang ditemukan:"
+          go list -f '{{if eq .Name "main"}}{{.ImportPath}}  {{.Dir}}{{end}}' ./... | grep . || true
+          echo "Struktur:"
+          find . -maxdepth 2 -name '*.go' -o -maxdepth 2 -type d | grep -v '^./.git' | head -50
+
       - name: Build
         working-directory: teldrive
         env:
@@ -41,7 +49,10 @@ jobs:
           GOARCH: arm64
         run: |
           export CC=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang
-          go build -trimpath -ldflags "-s -w" -o ../libteldrive.so .
+          PKG=$(go list -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./... | grep -E 'cmd/teldrive$' | head -1)
+          [ -z "$PKG" ] && PKG=$(go list -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./... | grep . | head -1)
+          echo "Membangun paket: $PKG"
+          go build -trimpath -ldflags "-s -w" -o ../libteldrive.so "$PKG"
           file ../libteldrive.so
 
       - uses: actions/upload-artifact@v4
