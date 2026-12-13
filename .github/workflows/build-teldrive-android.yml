@@ -33,6 +33,44 @@ jobs:
           ls
           echo "NDK=$ANDROID_NDK_LATEST_HOME"
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Info UI
+        working-directory: teldrive
+        run: |
+          echo "--- isi ui/"; ls -la ui || true
+          echo "--- ui/ui.go"; cat ui/ui.go || true
+          echo "--- petunjuk build UI di repo"
+          grep -rniE "dist|pnpm|npm|bun|yarn|ui" .github/workflows Makefile Taskfile.yml Taskfile.yaml Dockerfile 2>/dev/null | head -40 || true
+
+      - name: Build UI (ui/dist)
+        working-directory: teldrive/ui
+        continue-on-error: true
+        run: |
+          set -x
+          if [ -f package.json ]; then
+            if [ -f pnpm-lock.yaml ]; then corepack enable && pnpm install --frozen-lockfile && pnpm build
+            elif [ -f bun.lock ] || [ -f bun.lockb ]; then npm i -g bun && bun install && bun run build
+            elif [ -f yarn.lock ]; then corepack enable && yarn install --frozen-lockfile && yarn build
+            else (npm ci || npm install) && npm run build
+            fi
+          else
+            echo "ui/package.json tidak ada: UI mungkin repo terpisah"
+          fi
+
+      - name: Pastikan ui/dist ada
+        working-directory: teldrive/ui
+        run: |
+          if [ -z "$(ls -A dist 2>/dev/null)" ]; then
+            echo "::warning::ui/dist KOSONG. Memakai placeholder: binary compile, tapi Web UI Teldrive TIDAK ikut."
+            mkdir -p dist
+            echo '<!doctype html><title>Teldrive</title><p>UI belum dibundel</p>' > dist/index.html
+          else
+            echo "ui/dist OK:"; ls dist | head
+          fi
+
       - name: Cari paket main
         working-directory: teldrive
         run: |
