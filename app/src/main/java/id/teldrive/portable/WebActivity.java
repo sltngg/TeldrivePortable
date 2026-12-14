@@ -4,10 +4,12 @@ import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.ViewGroup;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 
 /** Web UI Teldrive lokal (hanya loopback). Bukan pengganti backend: backend berjalan di HP. */
 public class WebActivity extends Activity {
@@ -16,6 +18,7 @@ public class WebActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Ui ui = new Ui(this);
         web = new WebView(this);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -36,7 +39,12 @@ public class WebActivity extends Activity {
                 return true;
             }
         });
-        setContentView(web);
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(ui.bg);
+        frame.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(frame);
+        ui.applyInsets(frame, 0);
         web.loadUrl(new ConfigStore(this).baseUrl());
     }
 

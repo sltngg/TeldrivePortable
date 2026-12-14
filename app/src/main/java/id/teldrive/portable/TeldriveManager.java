@@ -25,6 +25,17 @@ final class TeldriveManager {
         configFile = new File(home, "config.toml");
     }
 
+    /** Port tempat Teldrive sebenarnya mendengarkan. Mode read-only: port lain, proxy memakai port publik. */
+    int backendPort() {
+        int p = cfg.getPort();
+        if (!cfg.isReadOnly()) return p;
+        return p < 55000 ? p + 10000 : p - 10000;
+    }
+
+    String backendUrl() {
+        return "http://127.0.0.1:" + backendPort();
+    }
+
     synchronized boolean isAlive() {
         return proc != null && proc.isAlive();
     }
@@ -69,14 +80,18 @@ final class TeldriveManager {
         writeConfig();
         List<String> cmd = new ArrayList<>();
         cmd.add(bins.path("teldrive").getPath());
+        boolean ro = cfg.isReadOnly();
+        String listen = ro ? "127.0.0.1:" + backendPort() : cfg.getListen();
         String args = cfg.getTdArgs()
                 .replace("{CONFIG}", configFile.getPath())
-                .replace("{LISTEN}", cfg.getListen());
+                .replace("{LISTEN}", listen);
+        // Read-only: matikan worker job latar supaya tidak berebut job dengan Teldrive di VPS.
+        if (ro && !args.contains("--jobs-run-workers")) args += " --jobs-run-workers=false";
         for (String a : args.trim().split("\\s+")) {
             if (!a.isEmpty()) cmd.add(a);
         }
-        LogBuffer.log("teldrive", "menjalankan: teldrive " + cfg.getTdArgs().replace("{CONFIG}", "<config>")
-                .replace("{LISTEN}", cfg.getListen()));
+        LogBuffer.log("teldrive", "menjalankan: teldrive " + args.replace(configFile.getPath(), "<config>")
+                + (ro ? "  [read-only]" : ""));
         proc = ProcUtil.builder(cmd, home, bins.env()).start();
         ProcUtil.pump("teldrive", proc, null);
     }

@@ -30,6 +30,7 @@ public class TeldriveService extends Service {
 
     static volatile State tdState = State.STOPPED;
     static volatile int httpCode = -1;
+    static volatile boolean proxyActive = false;
     static volatile String lastError = "";
 
     private final ExecutorService exec = Executors.newSingleThreadExecutor();
@@ -37,6 +38,7 @@ public class TeldriveService extends Service {
     private ConfigStore cfg;
     private Bins bins;
     private TeldriveManager td;
+    private ReadOnlyProxy proxy;
     private PowerManager.WakeLock wakeLock;
 
     @Override
@@ -49,7 +51,7 @@ public class TeldriveService extends Service {
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Server Teldrive",
                 NotificationManager.IMPORTANCE_LOW);
         getSystemService(NotificationManager.class).createNotificationChannel(ch);
-        monitor.scheduleWithFixedDelay(this::monitorTick, 3, 3, TimeUnit.SECONDS);
+        monitor.scheduleWithFixedDelay(this::monitorTick, 15, 15, TimeUnit.SECONDS);
     }
 
     @Override
@@ -73,6 +75,7 @@ public class TeldriveService extends Service {
     @Override
     public void onDestroy() {
         monitor.shutdownNow();
+        stopProxy();
         exec.shutdown();
         releaseWakeLock();
         super.onDestroy();
@@ -87,14 +90,21 @@ public class TeldriveService extends Service {
             tdState = State.STARTING;
             bins.link();
             td.start();
-            waitForHttp(90_000);
+            waitForHttp(td.backendUrl() + "/health/ready", 90_000);
+            if (cfg.isReadOnly()) {
+                proxy = new ReadOnlyProxy(cfg.getPort(), td.backendPort(), s -> LogBuffer.log("proxy", s));
+                proxy.start();
+                proxyActive = true;
+                httpCode = HttpProbe.get(cfg.baseUrl() + "/health/ready");
+            }
             tdState = State.RUNNING;
-            LogBuffer.log("service", "Teldrive berjalan");
-            notifyText("Teldrive berjalan di " + cfg.getListen());
+            LogBuffer.log("service", "Teldrive berjalan" + (cfg.isReadOnly() ? " (read-only)" : ""));
+            notifyText("Teldrive berjalan di " + cfg.getListen() + (cfg.isReadOnly() ? " (read-only)" : ""));
         } catch (Exception e) {
             lastError = e.getMessage();
             LogBuffer.log("service", "GAGAL: " + lastError);
             tdState = State.ERROR;
+            stopProxy();
             td.stop();
             httpCode = -1;
             finishService();
@@ -103,6 +113,7 @@ public class TeldriveService extends Service {
 
     private void doStop() {
         tdState = State.STOPPING;
+        stopProxy();
         td.stop();
         tdState = State.STOPPED;
         httpCode = -1;
@@ -116,9 +127,16 @@ public class TeldriveService extends Service {
         stopSelf();
     }
 
-    private void waitForHttp(long timeoutMs) throws IOException, InterruptedException {
+    private void stopProxy() {
+        if (proxy != null) {
+            proxy.stop();
+            proxy = null;
+        }
+        proxyActive = false;
+    }
+
+    private void waitForHttp(String url, long timeoutMs) throws IOException, InterruptedException {
         long deadline = System.currentTimeMillis() + timeoutMs;
-        String url = cfg.baseUrl() + "/health/ready"; // path belum diverifikasi; kode HTTP apa pun dianggap "hidup"
         while (System.currentTimeMillis() < deadline) {
             if (!td.isAlive()) {
                 throw new IOException("proses teldrive berhenti (exit " + td.exitCode() + "); lihat log");
@@ -135,8 +153,13 @@ public class TeldriveService extends Service {
 
     private void monitorTick() {
         try {
-            if (tdState == State.RUNNING || tdState == State.STARTING) {
+            if (tdState == State.RUNNING) {
                 httpCode = HttpProbe.get(cfg.baseUrl() + "/health/ready");
+            }
+            if (tdState == State.RUNNING && proxy != null && !proxy.isRunning()) {
+                tdState = State.ERROR;
+                lastError = "proxy read-only berhenti";
+                LogBuffer.log("service", lastError);
             }
             if (tdState == State.RUNNING && !td.isAlive()) {
                 tdState = State.ERROR;

@@ -52,6 +52,15 @@ final class ConfigStore {
         }
     }
 
+    /** Mode read-only (default AKTIF): proxy hanya meneruskan GET/HEAD, job latar Teldrive dimatikan. */
+    boolean isReadOnly() {
+        return sp.getBoolean("read_only", true);
+    }
+
+    void setReadOnly(boolean v) {
+        sp.edit().putBoolean("read_only", v).apply();
+    }
+
     /** URL untuk WebView/probe: selalu lewat loopback. */
     String baseUrl() {
         return "http://127.0.0.1:" + getPort();
