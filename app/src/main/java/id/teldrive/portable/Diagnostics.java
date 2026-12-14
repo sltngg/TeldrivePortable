@@ -25,6 +25,7 @@ final class Diagnostics {
         }
         probe(b, "teldrive", "version");
         probe(b, "teldrive", "serve", "--help");
+        probe(b, "rclone", "version");
         LogBuffer.log("diag", "selesai");
     }
 

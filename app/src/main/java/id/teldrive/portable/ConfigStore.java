@@ -17,7 +17,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 /**
- * Penyimpanan konfigurasi. Secret (db url VPS, signing-key, data-key)
+ * Penyimpanan konfigurasi. Secret (db url VPS, signing-key, data-key, API key rclone)
  * dienkripsi AES-GCM dengan kunci Android Keystore (tidak pernah plaintext di
  * SharedPreferences). Catatan: saat Teldrive berjalan, config.toml tetap harus
  * ditulis ke direktori privat aplikasi (lihat TeldriveManager).
@@ -27,6 +27,9 @@ final class ConfigStore {
     private static final String ALIAS = "teldrive_portable_cfg_v1";
     static final String DEFAULT_LISTEN = "127.0.0.1:8080";
     static final String DEFAULT_TD_ARGS = "serve --config {CONFIG} --http-address {LISTEN}";
+    /** Port loopback rclone: HTTP untuk play di app lain, RC untuk Explorer. */
+    static final int RCLONE_HTTP_PORT = 8081;
+    static final int RCLONE_RC_PORT = 5572;
 
     private final SharedPreferences sp;
 
@@ -66,6 +69,41 @@ final class ConfigStore {
         return "http://127.0.0.1:" + getPort();
     }
 
+    /** Service rclone opsional (explorer + server HTTP). Default MATI. */
+    boolean isRcloneEnabled() {
+        return sp.getBoolean("rclone_enabled", false);
+    }
+
+    void setRcloneEnabled(boolean v) {
+        sp.edit().putBoolean("rclone_enabled", v).apply();
+    }
+
+    String rcloneHttpUrl() {
+        return "http://127.0.0.1:" + RCLONE_HTTP_PORT;
+    }
+
+    String rcloneRcUrl() {
+        return "http://127.0.0.1:" + RCLONE_RC_PORT;
+    }
+
+    /**
+     * Kredensial RC rclone, dibuat acak sekali dan disimpan terenkripsi.
+     * RC bisa mengubah/menghapus file, jadi tidak boleh tanpa auth walau
+     * hanya loopback (app lain di HP yang sama bisa mengakses loopback).
+     */
+    String getRcUser() {
+        return "explorer";
+    }
+
+    String getRcPass() {
+        String v = nz(getSecret("rclone_rc_pass"));
+        if (v.isEmpty()) {
+            v = randomHex(24);
+            putSecret("rclone_rc_pass", v);
+        }
+        return v;
+    }
+
     /** Argumen CLI Teldrive. Placeholder: {CONFIG}, {LISTEN}. BELUM diverifikasi di perangkat. */
     String getTdArgs() {
         return sp.getString("td_args", DEFAULT_TD_ARGS);
@@ -98,6 +136,42 @@ final class ConfigStore {
 
     void setDataKey(String v) {
         putSecret("data_key", v);
+    }
+
+    /** API key Teldrive (Settings -> API keys) untuk backend rclone. */
+    String getRcloneApiKey() {
+        return nz(getSecret("rclone_api_key"));
+    }
+
+    void setRcloneApiKey(String v) {
+        putSecret("rclone_api_key", v);
+    }
+
+    /** API key TMDB opsional untuk poster/genre Stream Mode. */
+    String getTmdbKey() {
+        return nz(getSecret("tmdb_key"));
+    }
+
+    void setTmdbKey(String v) {
+        putSecret("tmdb_key", v);
+    }
+
+    /** Worker Drive Player (data stream: judul/tontonan/favorit) + kunci aksesnya. */
+    String getWorkerUrl() {
+        String v = sp.getString("worker_url", "");
+        return v == null || v.isEmpty() ? "https://ikiworker.panitkj.workers.dev" : v;
+    }
+
+    void setWorkerUrl(String v) {
+        sp.edit().putString("worker_url", v).apply();
+    }
+
+    String getStreamKey() {
+        return nz(getSecret("stream_key"));
+    }
+
+    void setStreamKey(String v) {
+        putSecret("stream_key", v);
     }
 
     static String randomHex(int bytes) {

@@ -2,6 +2,7 @@
 
 ## Terbukti
 - Seluruh Java lolos tahap parse `javac`. Itu saja.
+- Pengguna melaporkan (2026-12-15) APK sudah berhasil di-build dan jalan di perangkatnya. Detail cakupan ujinya belum dicatat di sini.
 
 ## Terbukti di perangkat (log pengguna, 2026-12-13)
 Teldrive 241c380 jalan di S23 Ultra (Android 17), flag `serve --config --http-address` valid, /health/ready 200,
@@ -27,3 +28,4 @@ koneksi ke PostgreSQL VPS dan API /me, /files, /storage/stats 200.
    cek log "diblokir (read-only)". `--jobs-run-workers=false` belum dites efeknya pada UI. Port Teldrive internal (port publik + 10000)
    masih bisa diakses aplikasi lain di HP lewat loopback tanpa filter (tetap butuh login).
 9. Tampilan baru (Ui.java, tema, edge-to-edge) belum pernah di-build/dilihat di perangkat.
+10. **Rclone** (toggle service, `RcloneManager`, `ExplorerActivity`, workflow build-rclone-android): `librclone.so` sudah ter-cross-compile lokal dari tgdrive/rclone v1.76.1 (pure-Go, CGO_ENABLED=0, Android arm64) dan APK 0.6.3 sudah terpaket (binary terkompresi di APK + rclone ramping hanya backend teldrive/local, ~33 MB dari 84 MB) + ter-sign debug. Belum dilihat di perangkat. Yang harus dibuktikan: binary bisa dieksekusi di Android, backend `teldrive` menerima `api_host` loopback + API key dari Settings -> API keys, Explorer gaya Drive Explorer (multi-tab/kunci/split/cari/rename batch/upload/unduh/tema, operasi RC diblokir saat read-only) benar, hapus semua cache jalan, ikon neon tampil, Stream Mode ala Drive Player (tampilan PWA, data judul/tontonan/favorit sinkron dari Worker, episode dari rclone, export/import database) jalan, konten tidak nabrak status bar, dan streaming/seek video jalan di mpv/nPlayer lewat HTTP 8081, dan idle drain baterai setelah optimasi (wakelock transisi saja, satu proses rclone, buffer 8M) memang turun.

@@ -44,6 +44,7 @@ public class WebActivity extends Activity {
         frame.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(frame);
+        InsetsUtil.apply(this, frame);
         ui.applyInsets(frame, 0);
         web.loadUrl(new ConfigStore(this).baseUrl());
     }

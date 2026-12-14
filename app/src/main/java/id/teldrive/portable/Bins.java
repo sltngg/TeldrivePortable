@@ -19,6 +19,7 @@ final class Bins {
 
     static {
         NAMES.put("teldrive", "libteldrive.so");
+        NAMES.put("rclone", "librclone.so");
     }
 
     final File nativeDir;
@@ -76,6 +77,10 @@ final class Bins {
         m.put("TMPDIR", cacheDir.getAbsolutePath());
         m.put("LANG", "C");
         m.put("SSL_CERT_DIR", "/system/etc/security/cacerts");
+        // Proses Go (teldrive/rclone): GC lebih rajin + soft limit heap supaya
+        // RAM idle tidak membengkak di HP. Rclone menimpa limit ini lebih kecil.
+        m.put("GOGC", "50");
+        m.put("GOMEMLIMIT", "512MiB");
         return m;
     }
 }

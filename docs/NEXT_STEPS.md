@@ -1,7 +1,11 @@
 # Langkah berikutnya
-1. Push ke GitHub, jalankan "Build APK". Kirim log jika gagal.
-2. Jalankan "Build Teldrive (Android arm64)". Kirim log jika gagal (versi Go, UI embed, cgo).
-3. Taruh `libteldrive.so` di jniLibs, build ulang, install di S23 Ultra, jalankan Diagnostik, kirim log.
-4. Isi URL DB VPS + key, Start, cek Web UI dan login Telegram.
-5. Lalu: file manager native, Range/mpv-android, backup config.
+Sudah terbukti: APK ter-build dan jalan di perangkat pengguna (2026-12-15).
+
+Rclone (explorer + streaming ke mpv/nPlayer):
+1. Jalankan workflow "Build Rclone (Android arm64)" (default tgdrive/rclone v1.76.1). Kirim log jika gagal (versi Go, cgo/NDK).
+2. Taruh `librclone.so` hasil artifact di `app/src/main/jniLibs/arm64-v8a/`, commit, build APK lagi, install.
+3. Di Teldrive buat API key (Settings -> API keys), isi di Konfigurasi app, aktifkan toggle "Service rclone", Hentikan lalu Mulai.
+4. Cek status Rclone = Berjalan, buka Explorer, putar video ke mpv/nPlayer (URL HTTP 8081); tes rename/copy/cut/hapus dengan mode read-only MATI. Kirim log jika gagal.
+
+Lalu: backup config.
 PostgreSQL lokal: APK terpisah, rencana di `docs/future-postgres-apk/`.

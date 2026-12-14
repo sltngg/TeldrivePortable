@@ -30,18 +30,23 @@ public class MainActivity extends Activity {
     private EditText dbUrl;
     private EditText signingKey;
     private EditText dataKey;
+    private EditText rcloneApiKey;
+    private android.widget.Button btnCache;
     private EditText listenAddress;
     private EditText tdArgs;
     private Ui.Row rowTd;
     private Ui.Row rowHttp;
     private Ui.Row rowMode;
+    private Ui.Row rowRc;
     private Ui.Row rowTg;
     private TextView chip;
     private TextView tvErr;
     private TextView tvLog;
     private TextView tvModeDesc;
+    private TextView tvRcDesc;
     private Button btnMain;
     private Switch swReadOnly;
+    private Switch swRclone;
     private String lastBtnKey = "";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long shownLogVersion = -1;
@@ -50,7 +55,7 @@ public class MainActivity extends Activity {
         @Override
         public void run() {
             refresh();
-            handler.postDelayed(this, 1500);
+            handler.postDelayed(this, 3000); // refresh dashboard 3 detik, hemat baterai
         }
     };
 
@@ -101,18 +106,56 @@ public class MainActivity extends Activity {
         roRow.addView(swReadOnly);
         hero.addView(roRow, ui.lp(match, wrap, 16));
 
+        LinearLayout rcRow = new LinearLayout(this);
+        rcRow.setOrientation(LinearLayout.HORIZONTAL);
+        rcRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout rcText = new LinearLayout(this);
+        rcText.setOrientation(LinearLayout.VERTICAL);
+        ui.label(rcText, "Service rclone", 15, ui.text, true);
+        tvRcDesc = ui.label(rcText, "", 12, ui.dim, false);
+        rcRow.addView(rcText, new LinearLayout.LayoutParams(0, wrap, 1f));
+        swRclone = new Switch(this);
+        swRclone.setChecked(cfg.isRcloneEnabled());
+        swRclone.setOnCheckedChangeListener((b, checked) -> onRcloneToggled(checked));
+        rcRow.addView(swRclone);
+        hero.addView(rcRow, ui.lp(match, wrap, 16));
+
         // ---- status ----
         LinearLayout st = ui.card(root);
         ui.label(st, "Status", 16, ui.text, true);
         rowTd = ui.statusRow(st, "Teldrive");
         rowHttp = ui.statusRow(st, "HTTP");
         rowMode = ui.statusRow(st, "Mode");
+        rowRc = ui.statusRow(st, "Rclone");
         rowTg = ui.statusRow(st, "Telegram");
         tvErr = ui.label(st, "", 13, ui.bad, false);
         tvErr.setPadding(0, ui.dp(10), 0, 0);
 
         // ---- aksi ----
         ui.primary(root, "Buka Web UI", v -> startActivity(new Intent(this, WebActivity.class)));
+        ui.primary(root, "🎬 Stream Mode", v -> {
+            if (TeldriveService.rcState == TeldriveService.State.RUNNING) {
+                startActivity(new Intent(this, StreamActivity.class));
+            } else {
+                Toast.makeText(this, "Aktifkan rclone lalu Mulai service dulu", Toast.LENGTH_LONG).show();
+            }
+        });
+        LinearLayout rcActions = new LinearLayout(this);
+        rcActions.setOrientation(LinearLayout.HORIZONTAL);
+        root.addView(rcActions, ui.lp(match, wrap, 0));
+        ui.tonal(rcActions, "Buka Explorer", v -> {
+            if (TeldriveService.rcState == TeldriveService.State.RUNNING) {
+                startActivity(new Intent(this, ExplorerActivity.class));
+            } else {
+                Toast.makeText(this, "Aktifkan rclone lalu Mulai service dulu", Toast.LENGTH_LONG).show();
+            }
+        });
+        ui.tonal(rcActions, "Salin URL HTTP", v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(ClipData.newPlainText("rclone-http", cfg.rcloneHttpUrl() + "/"));
+            Toast.makeText(this, "Alamat HTTP rclone disalin: " + cfg.rcloneHttpUrl() + "/",
+                    Toast.LENGTH_LONG).show();
+        });
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         root.addView(actions, ui.lp(match, wrap, 0));
@@ -126,6 +169,9 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Log disalin", Toast.LENGTH_SHORT).show();
         });
 
+        btnCache = ui.tonal(root, "Hapus semua cache", v -> confirmClearCache());
+        refreshCacheLabel();
+
         // ---- konfigurasi (bisa dilipat) ----
         LinearLayout cs = ui.card(root);
         TextView csHead = ui.label(cs, "", 16, ui.text, true);
@@ -135,11 +181,13 @@ public class MainActivity extends Activity {
         dbUrl = ui.field(csBody, "PostgreSQL URL (VPS)", true);
         signingKey = ui.field(csBody, "security.signing-key", true);
         dataKey = ui.field(csBody, "security.data-key", true);
+        rcloneApiKey = ui.field(csBody, "API key rclone (Teldrive: Settings -> API keys)", true);
         listenAddress = ui.field(csBody, "HTTP listen address", false);
         tdArgs = ui.field(csBody, "Argumen Teldrive (lanjutan)", false);
         dbUrl.setText(cfg.getDbUrl());
         signingKey.setText(cfg.getSigningKey());
         dataKey.setText(cfg.getDataKey());
+        rcloneApiKey.setText(cfg.getRcloneApiKey());
         listenAddress.setText(cfg.getListen());
         tdArgs.setText(cfg.getTdArgs());
         ui.primary(csBody, "Simpan konfigurasi", v -> {
@@ -174,6 +222,7 @@ public class MainActivity extends Activity {
         collapsible(lsHead, lsBody, "Log", false);
 
         setContentView(scroll);
+        InsetsUtil.apply(this, scroll);
         ui.applyInsets(scroll, 8);
 
         if (Build.VERSION.SDK_INT >= 33
@@ -237,6 +286,19 @@ public class MainActivity extends Activity {
         refresh();
     }
 
+    private void onRcloneToggled(boolean checked) {
+        cfg.setRcloneEnabled(checked);
+        if (checked && rcloneApiKey.getText().toString().trim().isEmpty()
+                && cfg.getRcloneApiKey().isEmpty()) {
+            Toast.makeText(this, "Isi API key rclone di Konfigurasi "
+                    + "(buat di Teldrive: Settings -> API keys)", Toast.LENGTH_LONG).show();
+        }
+        if (TeldriveService.tdState == TeldriveService.State.RUNNING) {
+            Toast.makeText(this, "Berlaku setelah Hentikan lalu Mulai lagi", Toast.LENGTH_LONG).show();
+        }
+        refresh();
+    }
+
     private boolean saveConfig() {
         String listen = listenAddress.getText().toString().trim();
         if (dbUrl.getText().toString().trim().isEmpty()) {
@@ -247,11 +309,17 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Listen address harus host:port, mis. 127.0.0.1:8080", Toast.LENGTH_LONG).show();
             return false;
         }
+        if (cfg.isRcloneEnabled() && rcloneApiKey.getText().toString().trim().isEmpty()) {
+            Toast.makeText(this, "Rclone aktif tapi API key kosong "
+                    + "(buat di Teldrive: Settings -> API keys)", Toast.LENGTH_LONG).show();
+            return false;
+        }
         try {
             cfg.setListen(listen);
             cfg.setDbUrl(dbUrl.getText().toString().trim());
             cfg.setSigningKey(signingKey.getText().toString().trim());
             cfg.setDataKey(dataKey.getText().toString().trim());
+            cfg.setRcloneApiKey(rcloneApiKey.getText().toString().trim());
             String args = tdArgs.getText().toString().trim();
             cfg.setTdArgs(args.isEmpty() ? ConfigStore.DEFAULT_TD_ARGS : args);
         } catch (IllegalStateException e) {
@@ -270,6 +338,40 @@ public class MainActivity extends Activity {
             body.setVisibility(show ? View.VISIBLE : View.GONE);
             head.setText(title + (show ? "  ▴" : "  ▾"));
         });
+    }
+
+    private void refreshCacheLabel() {
+        new Thread(() -> {
+            long size = CacheUtil.sizeBytes(getApplicationContext());
+            runOnUiThread(() -> {
+                if (btnCache != null) {
+                    btnCache.setText("Hapus semua cache (" + CacheUtil.human(size) + ")");
+                }
+            });
+        }, "cache-size").start();
+    }
+
+    private void confirmClearCache() {
+        new Thread(() -> {
+            long size = CacheUtil.sizeBytes(getApplicationContext());
+            runOnUiThread(() -> new android.app.AlertDialog.Builder(this)
+                    .setTitle("Hapus semua cache?")
+                    .setMessage("Cache aplikasi saat ini " + CacheUtil.human(size)
+                            + " (termasuk cache rclone & Web UI). Konfigurasi dan "
+                            + "API key tidak ikut terhapus. Kalau service sedang jalan, "
+                            + "sebagian file yang sedang dipakai mungkin baru bersih "
+                            + "setelah service berhenti.")
+                    .setPositiveButton("Hapus", (d, w) -> new Thread(() -> {
+                        long freed = CacheUtil.clearAll(getApplicationContext());
+                        runOnUiThread(() -> {
+                            Toast.makeText(this, "Cache dibersihkan: "
+                                    + CacheUtil.human(freed), Toast.LENGTH_LONG).show();
+                            refreshCacheLabel();
+                        });
+                    }, "cache-clear").start())
+                    .setNegativeButton("Batal", null)
+                    .show());
+        }, "cache-size").start();
     }
 
     private void refresh() {
@@ -329,11 +431,38 @@ public class MainActivity extends Activity {
             rowMode.set(ui.warn, "Penuh (bisa ubah/hapus)");
             tvModeDesc.setText("Semua operasi aktif. Hati-hati kalau Teldrive di VPS memakai database yang sama.");
         }
+        tvRcDesc.setText("Explorer + server HTTP buat mpv/nPlayer di "
+                + cfg.rcloneHttpUrl());
+        if (!cfg.isRcloneEnabled()) {
+            rowRc.set(ui.dim, "Mati (opsional)");
+        } else {
+            switch (TeldriveService.rcState) {
+                case RUNNING:
+                    rowRc.set(ui.ok, "Berjalan (HTTP " + ConfigStore.RCLONE_HTTP_PORT + ")");
+                    break;
+                case STARTING:
+                    rowRc.set(ui.warn, "Memulai…");
+                    break;
+                case ERROR:
+                    rowRc.set(ui.bad, "Error");
+                    break;
+                default:
+                    rowRc.set(ui.dim, "Aktif saat Mulai");
+                    break;
+            }
+        }
         rowTg.set(ui.dim, "Login lewat Web UI");
 
         String err = TeldriveService.lastError;
-        tvErr.setText(err.isEmpty() ? "" : "Error terakhir: " + err);
-        tvErr.setVisibility(err.isEmpty() ? View.GONE : View.VISIBLE);
+        String rcErr = TeldriveService.rcError;
+        StringBuilder errText = new StringBuilder();
+        if (!err.isEmpty()) errText.append("Error terakhir: ").append(err);
+        if (!rcErr.isEmpty()) {
+            if (errText.length() > 0) errText.append('\n');
+            errText.append("Error rclone: ").append(rcErr);
+        }
+        tvErr.setText(errText.toString());
+        tvErr.setVisibility(errText.length() == 0 ? View.GONE : View.VISIBLE);
 
         long v = LogBuffer.version();
         if (v != shownLogVersion) {

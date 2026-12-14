@@ -19,7 +19,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
-/** Foreground service yang menjalankan Teldrive lokal; PostgreSQL ada di VPS (remote). */
+/**
+ * Foreground service yang menjalankan Teldrive lokal (PostgreSQL ada di VPS,
+ * remote) dan, bila diaktifkan, rclone read-only untuk explorer/streaming.
+ */
 public class TeldriveService extends Service {
     static final String ACTION_START = "id.teldrive.portable.action.START";
     static final String ACTION_STOP = "id.teldrive.portable.action.STOP";
@@ -29,15 +32,18 @@ public class TeldriveService extends Service {
     enum State { STOPPED, STARTING, RUNNING, STOPPING, ERROR }
 
     static volatile State tdState = State.STOPPED;
+    static volatile State rcState = State.STOPPED;
     static volatile int httpCode = -1;
     static volatile boolean proxyActive = false;
     static volatile String lastError = "";
+    static volatile String rcError = "";
 
     private final ExecutorService exec = Executors.newSingleThreadExecutor();
     private final ScheduledExecutorService monitor = Executors.newSingleThreadScheduledExecutor();
     private ConfigStore cfg;
     private Bins bins;
     private TeldriveManager td;
+    private RcloneManager rc;
     private ReadOnlyProxy proxy;
     private PowerManager.WakeLock wakeLock;
 
@@ -48,16 +54,19 @@ public class TeldriveService extends Service {
         cfg = new ConfigStore(this);
         bins = new Bins(this);
         td = new TeldriveManager(this, bins, cfg);
+        rc = new RcloneManager(this, bins, cfg);
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Server Teldrive",
                 NotificationManager.IMPORTANCE_LOW);
         getSystemService(NotificationManager.class).createNotificationChannel(ch);
-        monitor.scheduleWithFixedDelay(this::monitorTick, 15, 15, TimeUnit.SECONDS);
+        // Cek kesehatan 60 detik sekali saja demi baterai; cukup untuk deteksi mati.
+        monitor.scheduleWithFixedDelay(this::monitorTick, 60, 60, TimeUnit.SECONDS);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String a = intent == null ? ACTION_START : intent.getAction();
         if (ACTION_STOP.equals(a)) {
+            acquireWakeLock();
             exec.execute(this::doStop);
             return START_NOT_STICKY;
         }
@@ -75,16 +84,22 @@ public class TeldriveService extends Service {
     @Override
     public void onDestroy() {
         monitor.shutdownNow();
+        if (rc != null) rc.stop();
         stopProxy();
-        exec.shutdown();
+        if (td != null) td.stop();
+        exec.shutdownNow();
         releaseWakeLock();
         super.onDestroy();
     }
 
     // ---- alur ----
     private void doStart() {
-        if (tdState == State.RUNNING) return;
+        if (tdState == State.RUNNING) {
+            releaseWakeLock();
+            return;
+        }
         lastError = "";
+        rcError = "";
         httpCode = -1;
         try {
             tdState = State.STARTING;
@@ -99,11 +114,19 @@ public class TeldriveService extends Service {
             }
             tdState = State.RUNNING;
             LogBuffer.log("service", "Teldrive berjalan" + (cfg.isReadOnly() ? " (read-only)" : ""));
-            notifyText("Teldrive berjalan di " + cfg.getListen() + (cfg.isReadOnly() ? " (read-only)" : ""));
+            startRclone();
+            notifyText("Teldrive berjalan di " + cfg.getListen() + (cfg.isReadOnly() ? " (read-only)" : "")
+                    + (rcState == State.RUNNING ? " + rclone " + cfg.rcloneHttpUrl() : ""));
+            // Lepas wakelock: saat layar nyala CPU memang bangun, saat video
+            // diputar player (mpv/nPlayer) memegang wakelock-nya sendiri.
+            // Idle + layar mati CPU boleh tidur supaya baterai hemat.
+            releaseWakeLock();
         } catch (Exception e) {
             lastError = e.getMessage();
             LogBuffer.log("service", "GAGAL: " + lastError);
             tdState = State.ERROR;
+            rc.stop();
+            rcState = State.STOPPED;
             stopProxy();
             td.stop();
             httpCode = -1;
@@ -111,8 +134,31 @@ public class TeldriveService extends Service {
         }
     }
 
+    /** Rclone opsional: gagalnya tidak mematikan Teldrive, tapi dilaporkan jelas. */
+    private void startRclone() {
+        if (!cfg.isRcloneEnabled()) {
+            rcState = State.STOPPED;
+            return;
+        }
+        rcState = State.STARTING;
+        try {
+            // api_host ke backend internal, bukan proxy read-only: rclone butuh API
+            // penuh untuk listing; server rclone-nya sendiri yang read-only.
+            rc.start(td.backendUrl());
+            rcState = State.RUNNING;
+            LogBuffer.log("service", "rclone berjalan: HTTP " + cfg.rcloneHttpUrl() + " + RC Explorer)");
+        } catch (Exception e) {
+            rcError = e.getMessage() == null ? e.toString() : e.getMessage();
+            rcState = State.ERROR;
+            LogBuffer.log("service", "rclone GAGAL (Teldrive tetap jalan): " + rcError);
+        }
+    }
+
     private void doStop() {
         tdState = State.STOPPING;
+        rcState = State.STOPPING;
+        rc.stop();
+        rcState = State.STOPPED;
         stopProxy();
         td.stop();
         tdState = State.STOPPED;
@@ -161,10 +207,18 @@ public class TeldriveService extends Service {
                 lastError = "proxy read-only berhenti";
                 LogBuffer.log("service", lastError);
             }
+            if (tdState == State.RUNNING && rcState == State.RUNNING && !rc.isAlive()) {
+                rcState = State.ERROR;
+                rcError = "rclone berhenti tiba-tiba (" + rc.exitInfo() + ")";
+                LogBuffer.log("service", rcError);
+                notifyText("rclone berhenti: " + rcError);
+            }
             if (tdState == State.RUNNING && !td.isAlive()) {
                 tdState = State.ERROR;
                 lastError = "teldrive berhenti tiba-tiba (exit " + td.exitCode() + ")";
                 LogBuffer.log("service", lastError);
+                rc.stop();
+                rcState = State.STOPPED;
                 notifyText("Teldrive berhenti: " + lastError);
             }
         } catch (Throwable t) {
@@ -203,11 +257,20 @@ public class TeldriveService extends Service {
         getSystemService(NotificationManager.class).notify(NOTIF_ID, buildNotification(text));
     }
 
+    /**
+     * Wakelock SEMENTARA (maks 3 menit) hanya selama transisi start/stop,
+     * bukan selama service berjalan. Dulu dipegang terus sehingga CPU tidak
+     * pernah tidur dan baterai terkuras saat idle layar mati. Sekarang:
+     * layar nyala -> CPU bangun; streaming -> player memegang wakelock-nya;
+     * idle layar mati -> CPU tidur, server ikut jeda sampai HP bangun.
+     */
     private void acquireWakeLock() {
-        if (wakeLock != null && wakeLock.isHeld()) return;
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "teldrive:server");
-        wakeLock.acquire();
+        if (wakeLock == null) {
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "teldrive:transisi");
+            wakeLock.setReferenceCounted(false);
+        }
+        wakeLock.acquire(3 * 60 * 1000L);
     }
 
     private void releaseWakeLock() {

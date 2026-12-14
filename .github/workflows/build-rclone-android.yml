@@ -1,0 +1,63 @@
+# Cross-compile rclone (fork tgdrive/rclone, ada backend teldrive) untuk
+# Android arm64 dengan NDK. Hasil: artifact librclone.so -> salin ke
+# app/src/main/jniLibs/arm64-v8a/, lalu build APK lagi.
+name: Build Rclone (Android arm64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Tag/commit tgdrive/rclone'
+        default: 'v1.76.1'
+
+jobs:
+  rclone:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: tgdrive/rclone
+          ref: ${{ inputs.ref }}
+          path: rclone
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: rclone/go.mod
+
+      - name: Info
+        working-directory: rclone
+        run: |
+          git log -1 --format=%H
+          go version
+          head -5 go.mod
+          ls backend/teldrive
+          echo "NDK=$ANDROID_NDK_LATEST_HOME"
+
+      - name: Build
+        working-directory: rclone
+        env:
+          # cgo + NDK supaya resolver DNS Android bekerja (download bisa
+          # redirect ke host Telegram), sama seperti build Teldrive.
+          CGO_ENABLED: '1'
+          GOOS: android
+          GOARCH: arm64
+        run: |
+          export CC=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang
+          # build ramping: hanya backend local + teldrive
+          cat > backend/all/all.go <<'EOF'
+          package all
+
+          import (
+              _ "github.com/rclone/rclone/backend/local"
+              _ "github.com/rclone/rclone/backend/teldrive"
+          )
+          EOF
+          go build -trimpath -ldflags "-s -w" -o ../librclone.so .
+          file ../librclone.so
+          ls -lh ../librclone.so
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: librclone-arm64
+          path: librclone.so
+          if-no-files-found: error

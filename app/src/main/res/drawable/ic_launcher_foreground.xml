@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Neon: folder outline tipis + play cyan, aksen violet -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path
+        android:fillColor="#0F1422"
+        android:strokeColor="#E8EEFF"
+        android:strokeWidth="3.5"
+        android:strokeLineJoin="round"
+        android:pathData="M28,36 L46,36 L53,43 L80,43 Q84,43 84,47 L84,72 Q84,76 80,76 L28,76 Q24,76 24,72 L24,40 Q24,36 28,36 Z"/>
+    <path android:fillColor="#22D3EE"
+        android:pathData="M47,52 L66,60.5 L47,69 Z"/>
+    <path android:fillColor="#8B5CF6"
+        android:pathData="M84,30 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0"/>
+</vector>
